@@ -13,7 +13,11 @@ Use Firefox 140+ or a LibreWolf build based on Firefox 140+. In `about:debugging
 
 ## Scope and limitations
 
-The content script loads on HTTPS Instagram pages so it can follow in-page navigation. The player and automatic actions run only on visible `/reels/` and `/reel/` routes. Auto temporarily disables native looping on the active video to receive its actual end event. It scrolls the surrounding feed, not arbitrary “Next” buttons. A standalone Reel without a scrollable next item cannot advance. Instagram and browser autoplay settings still control playback.
+The content script loads on HTTPS Instagram pages so it can follow in-page navigation. The player and automatic actions run only on visible `/reels/` and `/reel/` routes. Auto temporarily disables native looping on the active video and also detects Instagram replaying the last moments from the start. Moving the seek bar resets this check.
+
+To advance, Auto looks for a visible Reel navigation control, then tries the surrounding scroll container and finally an ArrowDown event on the video if the Reel hasn't changed. A standalone Reel without a next item cannot advance. Instagram and browser autoplay settings still control playback.
+
+**Troubleshooting:** refresh already-open tabs after updating. Confirm the Auto switch is on. If playback repeats, hover over **Auto** and check the second line of the tooltip. It reports the playback or navigation stage locally, without collecting URLs, account information or video data.
 
 Ad detection looks for short visible English labels (`Ad`, `Sponsored`, `Advertisement`, `Paid promotion`) within the current video card. It doesn't follow links, block network requests or treat shopping buttons as ads. Other languages, alternate layouts or captions styled like labels can lead to missed or incorrect skips.
 

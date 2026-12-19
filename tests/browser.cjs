@@ -125,6 +125,70 @@ async function test() {
     await run("history.pushState(null, '', '/reel/test/')");
     await wait(`${dock} && !videos[3].loop`);
     console.log("Passed: typing, shortcut, seek while off, switch, loop/end, ad isolation, SPA");
+
+    await run(`
+      feed.replaceChildren(videos[3].parentElement);
+      feed.style.overflow = "hidden";
+      const decoy = document.createElement("button");
+      decoy.setAttribute("aria-label", "Next");
+      decoy.style = "position:fixed;left:10px;top:50%";
+      decoy.onclick = () => feed.dataset.wrong = "clicked";
+      document.body.append(decoy);
+      const next = document.createElement("div");
+      next.setAttribute("role", "button");
+      next.style = "position:fixed;right:10%;top:50%;width:44px;height:44px";
+      next.innerHTML = '<svg aria-label="Next" width="24" height="24"></svg>';
+      next.onclick = () => {
+        feed.dataset.moves = Number(feed.dataset.moves || 0) + 1;
+        history.replaceState(null, "", "/reels/second/");
+        videos[3].pause();
+        videos[3].currentTime = 0;
+      };
+      document.body.append(next);
+      videos[3].currentTime = 7.8;
+    `);
+    await driver.sleep(500);
+    await click(105);
+    await wait("videos[0].currentTime < 1");
+    await driver.sleep(900);
+    assert.equal(await run("return feed.dataset.moves || 0"), 0);
+    await run(`
+      const video = videos[0];
+      const check = setInterval(() => {
+        if (video.currentTime >= 7.8 && !video.paused) {
+          clearInterval(check);
+          feed.dataset.rewound = "yes";
+          video.currentTime = 0;
+        }
+      }, 20);
+      video.currentTime = 6.8;
+      video.play();
+    `);
+    await wait("feed.dataset.rewound === 'yes'");
+    await wait("feed.dataset.moves === '1'");
+    await driver.sleep(1300);
+    assert.equal(await run("return feed.dataset.moves"), "1");
+    assert.equal(await run("return feed.hasAttribute('data-wrong')"), false);
+    console.log("Passed: manual rewind, site-managed replay, virtualized Next control and decoy");
+
+    await run(`
+      const video = videos[0];
+      document.querySelector('[role=button]').onclick = () => feed.dataset.inert = "clicked";
+      document.addEventListener("keydown", event => {
+        if (event.key === "ArrowDown") {
+          feed.dataset.moves = Number(feed.dataset.moves) + 1;
+          history.replaceState(null, "", "/reels/third/");
+          video.currentTime = 0;
+        }
+      });
+      video.addEventListener("ended", () => { video.currentTime = 0; }, {once:true});
+      video.currentTime = 7.5;
+      video.play();
+    `);
+    await wait("feed.dataset.inert === 'clicked' && feed.dataset.moves === '2'");
+    await driver.sleep(1200);
+    assert.equal(await run("return feed.dataset.moves"), "2");
+    console.log("Passed: immediate ended reset and fallback after inert control");
   } finally {
     await driver.quit();
   }

@@ -1,4 +1,4 @@
-function createPlayer(toggle) {
+function createPlayer(toggle, onSeek) {
   const host = document.createElement("div");
   host.id = "reel-scroller-player";
   host.style.cssText = "all: initial !important; position: fixed !important; z-index: 2147483646 !important; pointer-events: none !important";
@@ -48,7 +48,8 @@ function createPlayer(toggle) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Auto";
-  button.title = "Auto-advance and skip ads (Ctrl+Shift+8)";
+  const hint = "Auto-advance and skip ads (Ctrl+Shift+8)";
+  button.title = hint;
   button.setAttribute("role", "switch");
   button.setAttribute("aria-label", "Auto-advance and skip ads");
   button.setAttribute("aria-keyshortcuts", "Control+Shift+8");
@@ -86,11 +87,15 @@ function createPlayer(toggle) {
   range.onlostpointercapture = () => { dragging = false; };
   range.oninput = () => {
     if (!video || range.disabled) return;
+    onSeek();
     video.currentTime = Math.min(range.valueAsNumber, Math.max(0, video.duration - 0.05));
     update();
   };
 
   return {
+    status(message) {
+      button.title = `${hint}\n${message}`;
+    },
     get dragging() { return dragging; },
     show(target, rect, enabled) {
       if (target !== video) dragging = false;

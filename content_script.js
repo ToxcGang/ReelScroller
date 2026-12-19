@@ -1,12 +1,14 @@
 (() => {
   const setting = "reelScrollerEnabled";
-  const player = createPlayer(toggle);
+  const player = createPlayer(toggle, resetPlayback);
   const visible = { opacityProperty: true, visibilityProperty: true };
   const loopObserver = new MutationObserver(disableLoop);
   let enabled = false;
   let active = null;
   let restoreLoop = false;
-  let lastMove = -Infinity;
+  let tail = null;
+  let move = null;
+  let playbackTimer;
   let pendingFrame = 0;
 
   function onReels() {
@@ -57,15 +59,38 @@
     return false;
   }
 
-  function advance({ video, rect }) {
-    if (player.dragging || performance.now() - lastMove < 700) return;
+  function nextControl({ video, rect }) {
+    const dialog = video.closest('[role="dialog"], dialog');
+    const controls = document.querySelectorAll('button, [role="button"]');
+    for (const control of controls) {
+      if (control.closest('form, nav, [aria-hidden=true], [aria-disabled=true], [disabled]') ||
+          control.closest('[role="dialog"], dialog') !== dialog || !control.checkVisibility(visible)) continue;
+      const name = control.getAttribute("aria-label") || control.querySelector("svg[aria-label]")?.getAttribute("aria-label") ||
+        control.querySelector("svg title")?.textContent || control.title || control.textContent;
+      const label = name.trim();
+      const explicit = /^(?:(?:go to |play )?next reel|scroll to next reel)$/i.test(label);
+      if (!explicit && !/^(next|down|down arrow|arrow down|down chevron|scroll down)$/i.test(label)) continue;
+      const box = control.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const article = control.closest('article, [role=article]');
+      if (!explicit && (x < rect.right - 48 || y < rect.top || y > rect.bottom ||
+          control.closest('[aria-roledescription=carousel], aside, [role=complementary]') ||
+          (article && !article.contains(video)))) continue;
+      if (control.contains(document.elementFromPoint(x, y))) return control;
+    }
+    return null;
+  }
+
+  function scrollFeed({ video, rect }) {
     let scroller = video.parentElement;
     while (scroller && scroller !== document.scrollingElement) {
-      if (/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) &&
-          scroller.scrollHeight > scroller.clientHeight + 1) break;
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(scroller).overflowY) &&
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > rect.height / 2) break;
       scroller = scroller.parentElement;
     }
     scroller ??= document.scrollingElement;
+    if (scroller.scrollHeight <= scroller.clientHeight + scroller.scrollTop + 1) return false;
     let distance = Infinity;
     for (const next of scroller.querySelectorAll("video")) {
       const box = next.getBoundingClientRect();
@@ -74,17 +99,77 @@
         distance = Math.min(distance, box.top - rect.top);
       }
     }
-    lastMove = performance.now();
     scroller.scrollBy({
       top: distance <= scroller.clientHeight * 1.2 ? distance : scroller.clientHeight,
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
     });
+    return true;
+  }
+
+  function advance(reel, reason) {
+    const { video, rect } = reel;
+    if (player.dragging || (move && move.src === video.currentSrc &&
+        (move.path === location.pathname || video.ended))) return;
+    const attempt = { src: video.currentSrc, path: location.pathname };
+    move = attempt;
+    const control = nextControl(reel);
+    const methods = [];
+    if (control) methods.push(["Next control", () => control.click()]);
+    methods.push(["feed scroll", () => scrollFeed(reel)]);
+    methods.push(["ArrowDown", () => {
+      if (document.activeElement?.isContentEditable ||
+          document.activeElement?.matches("input, textarea, select, [role=textbox], [role=combobox], [role=searchbox]")) return false;
+      video.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true
+      }));
+    }]);
+    function tryNext() {
+      if (move !== attempt || !enabled || player.dragging) return;
+      const current = focusedReel();
+      if (current?.video !== video || video.currentSrc !== attempt.src || location.pathname !== attempt.path ||
+          Math.abs(current.rect.top - rect.top) > 20) {
+        player.status(`${reason}: Reel changed`);
+        return;
+      }
+      const method = methods.shift();
+      if (!method) {
+        player.status(`${reason}: no Reel change detected`);
+        return;
+      }
+      const [name, run] = method;
+      player.status(`${reason}: ${name}`);
+      if (run() === false) tryNext();
+      else setTimeout(tryNext, 1000);
+    }
+    tryNext();
+  }
+
+  function resetPlayback() {
+    tail = null;
+    move = null;
+  }
+
+  function samplePlayback() {
+    if (!enabled || !active || player.dragging || !onReels()) return;
+    const { duration, currentTime, currentSrc, paused, seeking } = active;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    if (tail && tail.src === currentSrc && tail.path === location.pathname &&
+        performance.now() - tail.at < 1500 && currentTime < Math.min(0.6, duration * 0.25)) {
+      tail = null;
+      const reel = focusedReel();
+      if (reel?.video === active) advance(reel, "Replay detected");
+    } else if (!paused && !seeking && duration - currentTime <= Math.min(0.8, duration * 0.3)) {
+      tail = { src: currentSrc, path: location.pathname, at: performance.now() };
+      if (!move) player.status("Watching end of Reel");
+    } else if (!seeking && !paused) {
+      tail = null;
+    }
   }
 
   function ended(event) {
-    if (!enabled || active !== event.target || !active.ended || active.seeking) return;
+    if (!enabled || active !== event.target || !event.isTrusted) return;
     const reel = focusedReel();
-    if (reel?.video === active) advance(reel);
+    if (reel?.video === active) advance(reel, "Video ended");
   }
 
   function disableLoop() {
@@ -95,10 +180,11 @@
   }
 
   function release() {
+    clearInterval(playbackTimer);
+    resetPlayback();
     loopObserver.disconnect();
     if (restoreLoop) active.loop = true;
     restoreLoop = false;
-    active?.removeEventListener("ended", ended);
     active?.removeEventListener("timeupdate", player.update);
     active = null;
   }
@@ -115,12 +201,13 @@
       active.addEventListener("timeupdate", player.update);
       if (enabled) {
         disableLoop();
+        playbackTimer = setInterval(samplePlayback, 100);
         loopObserver.observe(active, { attributes: true, attributeFilter: ["loop"] });
-        active.addEventListener("ended", ended);
       }
     }
     player.show(active, reel.rect, enabled);
-    if (enabled && (active.ended || hasAdLabel(reel))) advance(reel);
+    if (enabled && active.ended) advance(reel, "Video ended");
+    else if (enabled && hasAdLabel(reel)) advance(reel, "Ad label");
   }
 
   function schedule() {
@@ -134,6 +221,7 @@
   function setEnabled(value) {
     release();
     enabled = value !== false;
+    player.status(enabled ? "Watching playback" : "Auto off");
     sync();
   }
 
@@ -160,5 +248,9 @@
   window.addEventListener("popstate", sync);
   document.addEventListener("visibilitychange", sync);
   document.addEventListener("loadedmetadata", schedule, true);
+  document.addEventListener("ended", ended, true);
+  document.addEventListener("pointerdown", event => {
+    if (event.isTrusted) resetPlayback();
+  }, true);
   setInterval(sync, 400);
 })();
