@@ -3,9 +3,10 @@
   const player = createPlayer(toggle, resetPlayback);
   const visible = { opacityProperty: true, visibilityProperty: true };
   const loopObserver = new MutationObserver(disableLoop);
-  const adObserver = new MutationObserver(records => {
-    if (records.some(record => record.type !== "childList" || record.addedNodes.length)) schedule();
-  });
+  const adObserver = new MutationObserver(updateLabels);
+  const labelSelector = "span, small, bdi, strong, div, [aria-label], [title]";
+  const labels = new Set();
+  let watchingLabels = false;
   let enabled = false;
   let active = null;
   let restoreLoop = false;
@@ -48,26 +49,83 @@
     return /^[·•|]*(ad|sponsored|advertisement|paidpromotion|aboutthisad|adchoices)[·•|]*$/i.test(text);
   }
 
+  function directAd(label) {
+    return label.matches("span[dir=auto]") && !label.childElementCount && label.textContent.trim() === "Ad";
+  }
+
+  function indexLabel(label) {
+    if (directAd(label) || adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title")) ||
+        (label.childElementCount <= 12 && adText(label.textContent))) labels.add(label);
+    else labels.delete(label);
+  }
+
+  function indexTree(root) {
+    if (root.matches(labelSelector)) indexLabel(root);
+    for (const label of root.querySelectorAll(labelSelector)) indexLabel(label);
+  }
+
+  function updateLabels(records) {
+    const changed = new Set();
+    for (const { target, addedNodes } of records) {
+      for (const node of addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE && node.isConnected) indexTree(node);
+      }
+      let parent = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+      for (let i = 0; parent && i < 3; i++, parent = parent.parentElement) changed.add(parent);
+    }
+    for (const node of changed) {
+      if (node.matches(labelSelector) || labels.has(node)) indexLabel(node);
+    }
+    for (const label of labels) {
+      if (!label.isConnected) labels.delete(label);
+    }
+    if (labels.size) schedule();
+  }
+
+  function watchLabels(on) {
+    if (watchingLabels === on) return;
+    watchingLabels = on;
+    if (on) {
+      indexTree(document.body);
+      adObserver.observe(document.body, {
+        childList: true, subtree: true, characterData: true,
+        attributeFilter: ["aria-label", "title", "hidden", "aria-hidden", "dir"]
+      });
+    } else {
+      adObserver.disconnect();
+      labels.clear();
+    }
+  }
+
+  function inlineProse(label) {
+    return [label.previousSibling, label.nextSibling].some(node =>
+      node?.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(node.textContent));
+  }
+
   function hasAdLabel({ video, rect }) {
     const dialog = video.closest('[role="dialog"], dialog');
-    const excluded = 'p, h1, h2, ul, nav, aside, [role=textbox], [aria-hidden=true], [contenteditable=true], [data-testid*="caption" i], [data-testid*="comment" i]';
-    const labels = document.querySelectorAll("span, small, bdi, strong, div, [aria-label], [title]");
+    const excluded = 'p, h1, h2, nav, aside, [role=textbox], [contenteditable=true], [data-testid*="caption" i], [data-testid*="comment" i]';
     for (const label of labels) {
+      if (!label.isConnected || !label.checkVisibility(visible) || label.closest(excluded) || inlineProse(label)) continue;
+      const badge = directAd(label);
       const accessible = adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title"));
-      if (!accessible && (label.childElementCount > 12 || !adText(label.textContent))) continue;
-      if (!label.checkVisibility(visible) || label.closest(excluded)) continue;
+      if (!badge && !accessible && (label.childElementCount > 12 || !adText(label.textContent))) continue;
       const link = label.closest('a, [role=link]');
-      if (link && !link.matches('a[href*="/ads/"]')) continue;
+      if (!badge && (label.closest('ul, [aria-hidden=true]') || (link && !link.matches('a[href*="/ads/"]')))) continue;
+      if (badge && link?.matches('a[href="/ad/" i], a[href="/ad" i]')) continue;
       if (!accessible && label.childElementCount && (!adText(label.innerText) ||
           label.querySelector(`${excluded}, a, [role=link]`))) continue;
       if (label.closest('[role="dialog"], dialog') !== dialog) continue;
-      const owner = label.closest('article, [role=article], [role=listitem]');
+      const owner = label.closest('article, [role=article]');
       if (owner && !owner.contains(video)) continue;
+      const item = label.closest('[role=listitem]');
+      if (item && !item.contains(video) && item.querySelector("video")) continue;
       const box = label.getBoundingClientRect();
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
-      if (!box.width || !box.height || x < Math.max(0, rect.left) || x > Math.min(innerWidth, rect.right) ||
-          y < Math.max(0, rect.top) || y > Math.min(innerHeight, rect.bottom)) continue;
+      const margin = badge && owner ? 32 : 0;
+      if (!box.width || !box.height || x < Math.max(0, rect.left - margin) || x > Math.min(innerWidth, rect.right + margin) ||
+          y < Math.max(0, rect.top - margin) || y > Math.min(innerHeight, rect.bottom + margin)) continue;
       if (document.elementsFromPoint(x, y).includes(label) || getComputedStyle(label).pointerEvents === "none") return true;
     }
     return false;
@@ -211,7 +269,6 @@
     clearInterval(playbackTimer);
     resetPlayback();
     loopObserver.disconnect();
-    adObserver.disconnect();
     if (restoreLoop) active.loop = true;
     restoreLoop = false;
     active?.removeEventListener("timeupdate", player.update);
@@ -220,6 +277,7 @@
 
   function sync() {
     const reel = focusedReel();
+    watchLabels(enabled && onReels());
     if (active && active !== reel?.video) release();
     if (!reel) {
       player.hide();
@@ -232,10 +290,6 @@
         disableLoop();
         playbackTimer = setInterval(samplePlayback, 100);
         loopObserver.observe(active, { attributes: true, attributeFilter: ["loop"] });
-        adObserver.observe(document.body, {
-          childList: true, subtree: true, characterData: true,
-          attributeFilter: ["aria-label", "title", "hidden", "aria-hidden"]
-        });
         player.status("Watching playback · no ad label detected");
       }
     }

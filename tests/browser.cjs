@@ -253,6 +253,40 @@ async function test() {
     assert.equal(await run("return feed.dataset.clicks"), "2");
     assert.equal(await run("return feed.dataset.atEnd"), "false");
     console.log("Passed: nested accessible ad label, one bounded retry, no extra advance");
+
+    await driver.get(`http://127.0.0.1:${server.address().port}/reels/badge/`);
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    await run(`
+      const style = document.createElement("style");
+      style.textContent = 'span[dir=auto]::before,span[dir=auto]::after{content:"";display:inline-block;width:1px}';
+      document.head.append(style);
+      const badge = '<span class="random-42" style="--x---base-line-clamp-line-height: 16px; --x-lineHeight: 16px;" dir="auto">Ad</span>';
+      const metadata = document.querySelector("section");
+      metadata.insertAdjacentHTML("beforeend", '<p>' + badge + '</p><div data-testid="comment">' + badge +
+        '</div><div hidden>' + badge + '</div><div>Watch ' + badge + ' now</div>');
+      videos[1].parentElement.insertAdjacentHTML("beforeend",
+        '<div id="neighbor" style="position:fixed;top:35%;left:45%">' + badge + '</div>');
+      feed.addEventListener("click", () => videos[0].play(), {once:true});
+    `);
+    await driver.actions().move({ x: 420, y: 240 }).click().perform();
+    await wait("videos[0].currentTime > 0.5");
+    assert.equal(await run("return feed.scrollTop"), 0);
+    const badgeStart = performance.now();
+    await run(`
+      document.getElementById("neighbor").remove();
+      const row = document.createElement("div");
+      row.setAttribute("role", "listitem");
+      row.innerHTML = '<div role="link"></div>';
+      const badge = document.querySelector("p span[dir=auto]").cloneNode(true);
+      badge.className = "other-" + Math.random();
+      badge.textContent = "  Ad  ";
+      row.firstChild.append(badge);
+      document.querySelector("section").append(row);
+    `);
+    await wait("!videos[1].loop");
+    assert.equal(await run("return videos[0].ended"), false);
+    assert.ok(performance.now() - badgeStart < 2000);
+    console.log(`Passed: direct Ad span, pseudo-elements, generated class change and metadata link in ${Math.round(performance.now() - badgeStart)} ms`);
   } finally {
     await driver.quit();
   }
