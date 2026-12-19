@@ -1,45 +1,32 @@
-# Reel Scroller
+# Reel Scroller 1.0.0
 
-Reel Scroller is a Firefox extension that automatically advances Instagram Reels. It scrolls to the next Reel when the focused video ends, skips visibly sponsored Reels, and can be toggled from the browser toolbar.
+Firefox and LibreWolf extension for Instagram Reels. Open [Reels](https://www.instagram.com/reels/) and look for the small player at the bottom of the video.
 
-## Features
+- **Auto** advances after the active video ends and skips visibly labeled ads. It starts on. Switch it off to keep Instagram's normal looping behavior.
+- **Ctrl+Shift+8** (top row) toggles Auto while viewing a Reel. The shortcut ignores repeats, extra modifiers, composition and typing in text fields or editable areas. OS shortcuts can take precedence.
+- **Seek** by clicking or dragging the timeline, or focus it and use the arrow keys. Seeking works with Auto off. The timeline needs a finite video duration.
+- The **toolbar button** controls the same setting across tabs. The extension keeps the existing Firefox ID and local `reelScrollerEnabled` preference from 0.2.x.
 
-- Auto-scrolls to the next Instagram Reel when the current Reel finishes.
-- Skips Reels that show visible ad labels such as `Ad`, `Sponsored`, `Paid promotion`, or `Advertisement`.
-- Uses one global toolbar toggle across Instagram tabs.
-- Starts enabled by default.
-- Stores only the on/off preference in Firefox extension storage.
+## Try an unsigned build
 
-## Install for Development
+Use Firefox 140+ or a LibreWolf build based on Firefox 140+. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select the packaged ZIP or the checkout's `manifest.json`. Refresh any Instagram tabs that were already open. Temporary installs disappear on restart. No changes to signing or privacy settings are required.
 
-1. Open Firefox.
-2. Go to `about:debugging#/runtime/this-firefox`.
-3. Click `Load Temporary Add-on...`.
-4. Select `manifest.json` from this project folder.
-5. Open `https://www.instagram.com/reels/`.
+## Scope and limitations
 
-Temporary add-ons are removed when Firefox restarts. Reload the extension from `about:debugging` after making code changes.
+The content script loads on HTTPS Instagram pages so it can follow in-page navigation. The player and automatic actions run only on visible `/reels/` and `/reel/` routes. Auto temporarily disables native looping on the active video to receive its actual end event. It scrolls the surrounding feed, not arbitrary “Next” buttons. A standalone Reel without a scrollable next item cannot advance. Instagram and browser autoplay settings still control playback.
 
-## Usage
+Ad detection looks for short visible English labels (`Ad`, `Sponsored`, `Advertisement`, `Paid promotion`) within the current video card. It doesn't follow links, block network requests or treat shopping buttons as ads. Other languages, alternate layouts or captions styled like labels can lead to missed or incorrect skips.
 
-- Open Instagram Reels.
-- The extension starts enabled by default.
-- Click the Reel Scroller toolbar button to toggle auto-scroll on or off.
-- When enabled, the toolbar badge shows `ON`.
+Only the Auto preference is stored, in local extension storage. There are no analytics, remote scripts, external requests or tabs permissions.
 
-## How It Works
+## Development
 
-The background script stores a single global setting named `reelScrollerEnabled`. It sends `ENABLE` and `DISABLE` messages to Instagram tabs whenever the toolbar button is clicked or an Instagram tab finishes loading.
+The runtime is plain JavaScript. Package only `manifest.json`, `icon-48.png`, `background.js`, `player.js` and `content_script.js` at the archive root.
 
-The content script runs on Instagram pages, but only attaches scrolling behavior on `/reel/` and `/reels/` routes. It watches visible video elements, scrolls after the focused video ends, and checks nearby visible text for ad labels.
+```sh
+npx web-ext lint --ignore-files 'tests/**' 'node_modules/**'
+npm install --no-save --package-lock=false selenium-webdriver
+node tests/browser.cjs
+```
 
-## Troubleshooting
-
-- If the extension does not respond after editing code, reload it in `about:debugging`.
-- If a tab was already open before loading the extension, refresh the Instagram tab.
-- If Instagram changes its page structure, sponsored detection may need adjustment.
-- Browser autoplay rules can block programmatic video playback after scrolling, but the scroll itself should still occur.
-
-## Privacy
-
-Reel Scroller does not collect data. It only stores the global enabled/disabled preference locally in Firefox extension storage.
+The browser test uses Node 22+, FFmpeg with libvpx, GeckoDriver and a disposable headless profile. Set `BROWSER_BINARY` to the Firefox or LibreWolf executable, `GECKODRIVER` and `FFMPEG` to tool paths if needed, and optionally `PACKAGE_PATH` for a temporary install check or `SCREENSHOT` for a PNG. It changes only the test copy's match pattern to serve synthetic Reels on loopback. Check real Instagram separately before publishing, especially ad markup, feed navigation, captions and comments.

@@ -1,0 +1,140 @@
+const { strict: assert } = require("node:assert");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { Builder, Key } = require("selenium-webdriver");
+const firefox = require("selenium-webdriver/firefox");
+const manifest = require("../manifest.json");
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "reel-test-"));
+const clip = `${temp}.webm`;
+const fixture = `<!doctype html><style>
+  body { margin:0; background:#101014; color:white; font:14px system-ui }
+  main { height:100vh; overflow:auto; scroll-snap-type:y mandatory }
+  article { position:relative; width:min(94vw,52vh); height:96vh; margin:2vh auto;
+    border-radius:16px; overflow:hidden; scroll-snap-align:center;
+    background:radial-gradient(circle at 60% 39%, #ffe4a4 0 9%, transparent 9.2%),
+      linear-gradient(#452878,#ef695d 39%,#ffb873 50%,#883760 50%,#171334 83%) }
+  article::before, article::after { content:""; position:absolute; inset:0; background:#482250;
+    clip-path:polygon(0 32%,40% 50%,0 50%,0 100%,100% 100%,100% 40%,77% 50%,100% 50%,100% 100%,0 100%) }
+  article::after { background:#120c24; clip-path:polygon(0 55%,100% 80%,100% 100%,0 100%) }
+  video { position:absolute; inset:0; width:100%; height:100%; mix-blend-mode:screen }
+  section { position:absolute; bottom:72px; left:20px; z-index:1 }
+  input { position:fixed; left:0; top:0; width:12px; opacity:0 }
+</style><main>${["Sunset over the bay", "Sponsored by nobody", "Another day", "Last Reel"].map((title, i) =>
+  `<article><video src="/clip.webm" loop muted preload="auto"></video><section>
+    <b>afterglow.studio</b> <span hidden>Ad</span><p>${title}</p>
+    ${i === 1 ? "<a><span>Ad</span></a>" : ""}
+    ${i === 2 ? "<span>Sponsored</span>" : ""}
+  </section></article>`).join("")}</main><input>`;
+
+const server = http.createServer((req, res) => {
+  if (req.url !== "/clip.webm") {
+    res.setHeader("Content-Type", "text/html");
+    return res.end(fixture);
+  }
+  const bytes = fs.readFileSync(clip);
+  const start = Number(req.headers.range?.match(/bytes=(\d+)/)?.[1] ?? 0);
+  if (req.headers.range) {
+    res.statusCode = 206;
+    res.setHeader("Content-Range", `bytes ${start}-${bytes.length - 1}/${bytes.length}`);
+  }
+  res.setHeader("Content-Type", "video/webm");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Length", bytes.length - start);
+  res.end(bytes.subarray(start));
+});
+
+async function test() {
+  execFileSync(process.env.FFMPEG || "ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
+    "color=black:s=180x320:r=24:d=8", "-c:v", "libvpx", clip]);
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  for (const file of [...manifest.background.scripts, ...manifest.content_scripts[0].js, manifest.icons[48]]) {
+    fs.copyFileSync(path.resolve(__dirname, "..", file), path.join(temp, file));
+  }
+  manifest.content_scripts[0].matches = ["http://127.0.0.1/*"];
+  fs.writeFileSync(path.join(temp, "manifest.json"), JSON.stringify(manifest));
+  const options = new firefox.Options().addArguments("-headless", "-no-remote");
+  if (process.env.BROWSER_BINARY) options.setBinary(process.env.BROWSER_BINARY);
+  const builder = new Builder().forBrowser("firefox").setFirefoxOptions(options);
+  if (process.env.GECKODRIVER) builder.setFirefoxService(new firefox.ServiceBuilder(process.env.GECKODRIVER));
+  const driver = await builder.build();
+  try {
+    console.log((await driver.getCapabilities()).get("browserVersion"));
+    if (process.env.PACKAGE_PATH) {
+      const id = await driver.installAddon(process.env.PACKAGE_PATH, true);
+      assert.equal(id, manifest.browser_specific_settings.gecko.id);
+      await driver.uninstallAddon(id);
+    }
+    const addon = await driver.installAddon(temp, true);
+    assert.equal(addon, manifest.browser_specific_settings.gecko.id);
+    await driver.manage().window().setRect({ width: 960, height: 940 });
+    await driver.get(`http://127.0.0.1:${server.address().port}/reels/`);
+    const run = script => driver.executeScript(`const videos = document.querySelectorAll('video');
+      const feed = document.querySelector('main'); ${script}`);
+    const wait = expr => driver.wait(() => run(`return ${expr}`), 5000, expr);
+    const keys = () => driver.actions().keyDown(Key.CONTROL).keyDown(Key.SHIFT).sendKeys("8")
+      .keyUp(Key.SHIFT).keyUp(Key.CONTROL).perform();
+    const dock = "document.getElementById('reel-scroller-player')";
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    await run("videos[0].currentTime = 3");
+    await driver.sleep(600);
+    assert.equal(await run("return feed.scrollTop"), 0);
+    if (process.env.SCREENSHOT) fs.writeFileSync(process.env.SCREENSHOT, await driver.takeScreenshot(), "base64");
+    await run("document.querySelector('input').focus()");
+    await keys();
+    await driver.sleep(300);
+    assert.equal(await run("return videos[0].loop"), false);
+    await run(`document.activeElement.blur();
+      window.addEventListener('keydown', e => {
+        if (e.code === 'Digit8') document.body.dataset.shortcut = 'received';
+      })`);
+    await keys();
+    await wait("videos[0].loop");
+    assert.equal(await run("return document.body.hasAttribute('data-shortcut')"), false);
+    const click = async offset => {
+      const [x, y] = await run(`const r=${dock}.getBoundingClientRect();
+        return [Math.round(r.left + ${offset}), Math.round(r.top + 19)]`);
+      await driver.actions().move({ x, y }).click().perform();
+    };
+    await click(220);
+    await wait("videos[0].currentTime > 4");
+    await click(110);
+    await wait("videos[0].currentTime < 2");
+    await click(32);
+    await wait("!videos[0].loop");
+    await run("videos[1].loop = false; videos[1].currentTime = 7.8; videos[1].play()");
+    await wait("videos[1].ended");
+    assert.equal(await run("return feed.scrollTop"), 0);
+    await run("videos[1].currentTime = 0; videos[1].loop = true");
+    await run("videos[0].loop = true; videos[0].currentTime = 7.6; videos[0].play()");
+    await wait("videos[0].ended && videos[0].loop && !videos[1].loop");
+    await driver.sleep(1100);
+    assert.equal(await run("return videos[1].loop"), false);
+    await keys();
+    await wait("videos[1].loop");
+    await run("videos[2].scrollIntoView({block:'center'})");
+    await driver.sleep(900);
+    assert.equal(await run("return videos[2].getBoundingClientRect().top < 50 && videos[2].loop"), true);
+    await keys();
+    await wait("!videos[3].loop");
+    await run("history.pushState(null, '', '/explore/')");
+    await wait(`!${dock} && videos[3].loop`);
+    await run("history.pushState(null, '', '/reel/test/')");
+    await wait(`${dock} && !videos[3].loop`);
+    console.log("Passed: typing, shortcut, seek while off, switch, loop/end, ad isolation, SPA");
+  } finally {
+    await driver.quit();
+  }
+}
+
+test().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => {
+  server.close();
+  fs.rmSync(temp, { recursive: true, force: true });
+  fs.rmSync(clip, { force: true });
+});
