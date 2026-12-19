@@ -1,15 +1,9 @@
 {
   "manifest_version": 2,
   "name": "Reel Scroller (Instagram Auto-Scroll)",
-  "version": "0.2.1",
-  "description": "Automatically scroll Instagram Reels, skip sponsored Reels, and toggle globally from the toolbar.",
-  "permissions": [
-    "storage",
-    "tabs",
-    "activeTab",
-    "*://instagram.com/*",
-    "*://*.instagram.com/*"
-  ],
+  "version": "1.0.0",
+  "description": "Advance when a Reel ends, skip labeled ads and scrub through Instagram Reels with an on-screen player.",
+  "permissions": ["storage"],
   "background": {
     "scripts": ["background.js"],
     "persistent": false
@@ -22,8 +16,8 @@
   },
   "content_scripts": [
     {
-      "matches": ["*://instagram.com/*", "*://*.instagram.com/*"],
-      "js": ["content_script_clean.js"],
+      "matches": ["https://*.instagram.com/*"],
+      "js": ["player.js", "content_script.js"],
       "run_at": "document_idle"
     }
   ],

@@ -2,6 +2,13 @@
 
 All notable changes to Reel Scroller are documented here.
 
+## 1.0.0
+
+- Rebuilt playback around the active Reel's native end event, including looping videos.
+- Added an on-screen Auto switch, Ctrl+Shift+8 shortcut and independent seek bar.
+- Scoped ad detection to visible labels on the current Reel.
+- Kept the global toolbar setting and removed tabs, activeTab and programmatic injection.
+
 ## 0.2.1 - 2026-05-06
 
 ### Fixed
