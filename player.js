@@ -1,4 +1,4 @@
-function createPlayer(toggle, onSeek) {
+function createPlayer(toggle, onSeek, inspect) {
   const host = document.createElement("div");
   host.id = "reel-scroller-player";
   host.style.cssText = "all: initial !important; position: fixed !important; z-index: 2147483646 !important; pointer-events: none !important";
@@ -42,25 +42,42 @@ function createPlayer(toggle, onSeek) {
     input:disabled { opacity: .35; cursor: default }
     :focus-visible { outline: 2px solid white; outline-offset: 2px }
     span { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11px }
+    pre {
+      position: absolute; bottom: 42px; left: 0; width: 100%; box-sizing: border-box;
+      max-height: min(60vh, 360px); overflow: auto; padding: 14px 16px;
+      background: #17161df7; color: white; border: 1px solid #ffffff26;
+      border-radius: 16px; font: 12px/1.5 system-ui, sans-serif;
+      pointer-events: auto; user-select: text; white-space: pre-wrap; direction: ltr;
+    }
+    pre::first-line { font-weight: bold; color: #ffadcb }
   `;
   const dock = document.createElement("div");
   dock.className = "dock";
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Auto";
-  const hint = "Auto-advance and skip ads (Ctrl+Shift+8)";
+  const hint = "Auto-advance and skip ads (Ctrl+Shift+8) · Right-click Auto for diagnostics";
   button.title = hint;
   button.setAttribute("role", "switch");
   button.setAttribute("aria-label", "Auto-advance and skip ads");
   button.setAttribute("aria-keyshortcuts", "Control+Shift+8");
   button.onclick = toggle;
+  const report = document.createElement("pre");
+  report.hidden = true;
+  report.setAttribute("aria-label", "Reel Scroller diagnostics");
+  button.oncontextmenu = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    report.hidden = !report.hidden;
+    if (!report.hidden) inspect();
+  };
   const range = document.createElement("input");
   range.type = "range";
   range.step = "0.1";
   range.setAttribute("aria-label", "Seek Reel");
   const clock = document.createElement("span");
   dock.append(button, range, clock);
-  root.append(style, dock);
+  root.append(style, dock, report);
   for (const type of ["pointerdown", "click", "dblclick", "keydown", "keyup"]) {
     dock.addEventListener(type, event => event.stopPropagation());
   }
@@ -93,6 +110,11 @@ function createPlayer(toggle, onSeek) {
   };
 
   return {
+    diagnostics(text) {
+      const summary = `Reel Scroller · Local diagnostics\n${text}\n\nRight-click Auto to close`;
+      if (report.textContent !== summary) report.textContent = summary;
+    },
+    owns(target) { return target === host; },
     status(message) {
       button.title = `${hint}\n${message}`;
     },

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { Builder, Key } = require("selenium-webdriver");
+const { Builder, By, Button, Key } = require("selenium-webdriver");
 const firefox = require("selenium-webdriver/firefox");
 const manifest = require("../manifest.json");
 
@@ -71,13 +71,75 @@ async function test() {
     const addon = await driver.installAddon(temp, true);
     assert.equal(addon, manifest.browser_specific_settings.gecko.id);
     await driver.manage().window().setRect({ width: 960, height: 940 });
-    await driver.get(`http://127.0.0.1:${server.address().port}/reels/`);
+    const home = `http://127.0.0.1:${server.address().port}/reels/`;
+    await driver.get(home);
     const run = script => driver.executeScript(`const videos = document.querySelectorAll('video');
       const feed = document.querySelector('main'); ${script}`);
     const wait = expr => driver.wait(() => run(`return ${expr}`), 5000, expr);
     const keys = () => driver.actions().keyDown(Key.CONTROL).keyDown(Key.SHIFT).sendKeys("8")
       .keyUp(Key.SHIFT).keyUp(Key.CONTROL).perform();
     const dock = "document.getElementById('reel-scroller-player')";
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    await run(`
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.style = "position:fixed;left:-2000px;top:0";
+      dialog.append(document.createElement("video"));
+      document.body.append(dialog);
+    `);
+    await driver.sleep(650);
+    const selected = await run(`return Boolean(${dock} && !videos[0].loop)`);
+    await run("document.querySelector('[role=dialog]').remove()");
+    await wait(`${dock} && !videos[0].loop`);
+    await run(`
+      document.body.replaceWith(document.body.cloneNode(true));
+      document.getElementById('reel-scroller-player')?.remove();
+    `);
+    await wait(`${dock} && !videos[0].loop`);
+    await run(`
+      document.querySelector("section").insertAdjacentHTML("beforeend", '<span dir="auto">Ad</span>');
+    `);
+    await driver.sleep(1000);
+    const refreshed = await run("return feed.scrollTop > 100");
+    await driver.get(home);
+    await wait(`${dock} && !videos[0].loop`);
+    await run(`
+      feed.replaceChildren(videos[0].parentElement);
+      const button = document.createElement("button");
+      button.setAttribute("aria-label", "Next Reel");
+      button.style = "position:fixed;right:10%;top:50%;width:44px;height:44px";
+      button.onclick = () => {
+        feed.dataset.clicks = Number(feed.dataset.clicks || 0) + 1;
+        if (feed.dataset.clicks === "1") {
+          feed.style.transform = "translateY(-45px)";
+        } else {
+          feed.replaceChildren(videos[1].parentElement);
+        }
+      };
+      document.body.append(button);
+      document.querySelector("section").insertAdjacentHTML("beforeend", '<span dir="auto">Ad</span>');
+    `);
+    await wait("feed.dataset.clicks === '1'");
+    await driver.sleep(3300);
+    const retried = await run("return feed.dataset.clicks === '2'");
+    console.log({selected, refreshed, retried});
+    assert.ok(selected && refreshed && retried);
+    const diagnostics = async () => {
+      const host = await driver.findElement(By.id("reel-scroller-player"));
+      const root = await host.getShadowRoot();
+      const auto = await root.findElement(By.css("button"));
+      await driver.actions().move({ origin: auto }).press(Button.RIGHT).release(Button.RIGHT).perform();
+      const panel = await root.findElement(By.css("pre"));
+      assert.ok(await panel.isDisplayed());
+      const text = await panel.getText();
+      assert.doesNotMatch(text, /afterglow|127\.0\.0\.1|clip\.webm|Sunset|https?:/);
+      return text;
+    };
+    const navigation = await diagnostics();
+    console.log(navigation);
+    assert.match(navigation, /Previous 1[\s\S]*retry Next control.*Reel changed/);
+    assert.match(navigation, /Exact Ad · direct 1, indexed 1/);
+    await driver.get(home);
     await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
     await run("videos[0].currentTime = 3");
     await driver.sleep(600);
@@ -271,6 +333,14 @@ async function test() {
     await driver.actions().move({ x: 420, y: 240 }).click().perform();
     await wait("videos[0].currentTime > 0.5");
     assert.equal(await run("return feed.scrollTop"), 0);
+    const rejection = await diagnostics();
+    console.log(rejection);
+    assert.match(rejection, /Exact Ad · direct 5, indexed 5/);
+    assert.match(rejection, /rejected: .*paragraph or heading/);
+    assert.match(rejection, /other Reel/);
+    assert.match(rejection, /No navigation attempted/);
+    assert.equal(await run("return videos[0].loop"), false);
+    await driver.actions().press(Button.RIGHT).release(Button.RIGHT).perform();
     const badgeStart = performance.now();
     await run(`
       document.getElementById("neighbor").remove();
@@ -287,6 +357,10 @@ async function test() {
     assert.equal(await run("return videos[0].ended"), false);
     assert.ok(performance.now() - badgeStart < 2000);
     console.log(`Passed: direct Ad span, pseudo-elements, generated class change and metadata link in ${Math.round(performance.now() - badgeStart)} ms`);
+    const summary = await diagnostics();
+    console.log(summary);
+    assert.match(summary, /Ad span: accepted on active Reel/);
+    if (process.env.SCREENSHOT) fs.writeFileSync(`${process.env.SCREENSHOT}.trace.png`, await driver.takeScreenshot(), "base64");
   } finally {
     await driver.quit();
   }

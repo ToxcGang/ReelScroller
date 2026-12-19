@@ -1,12 +1,19 @@
 (() => {
   const setting = "reelScrollerEnabled";
-  const player = createPlayer(toggle, resetPlayback);
+  const player = createPlayer(toggle, resetPlayback, () => {
+    if (trace) trace.checkedAt = -Infinity;
+    sync();
+  });
   const visible = { opacityProperty: true, visibilityProperty: true };
   const loopObserver = new MutationObserver(disableLoop);
   const adObserver = new MutationObserver(updateLabels);
   const labelSelector = "span, small, bdi, strong, div, [aria-label], [title]";
   const labels = new Set();
-  let watchingLabels = false;
+  let labelRoot = null;
+  const recent = [];
+  let trace;
+  let traceSource;
+  let tracePath;
   let enabled = false;
   let active = null;
   let restoreLoop = false;
@@ -21,9 +28,14 @@
 
   function focusedReel() {
     if (!onReels()) return null;
-    const dialog = [...document.querySelectorAll('[role="dialog"], dialog[open]')]
-      .find(element => element.checkVisibility(visible) && element.querySelector("video"));
-    const root = dialog ?? document.querySelector("main, [role=main]") ?? document;
+    for (const dialog of document.querySelectorAll('[role="dialog"], dialog[open]')) {
+      const reel = bestVideo(dialog);
+      if (reel) return reel;
+    }
+    return bestVideo(document.querySelector("main, [role=main]") ?? document);
+  }
+
+  function bestVideo(root) {
     let best = null;
     let score = 0;
     for (const video of root.querySelectorAll("video")) {
@@ -83,17 +95,17 @@
   }
 
   function watchLabels(on) {
-    if (watchingLabels === on) return;
-    watchingLabels = on;
-    if (on) {
-      indexTree(document.body);
-      adObserver.observe(document.body, {
+    const root = on ? document.body : null;
+    if (labelRoot === root) return;
+    labelRoot = root;
+    adObserver.disconnect();
+    labels.clear();
+    if (root) {
+      indexTree(root);
+      adObserver.observe(root, {
         childList: true, subtree: true, characterData: true,
         attributeFilter: ["aria-label", "title", "hidden", "aria-hidden", "dir"]
       });
-    } else {
-      adObserver.disconnect();
-      labels.clear();
     }
   }
 
@@ -102,33 +114,92 @@
       node?.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(node.textContent));
   }
 
-  function hasAdLabel({ video, rect }) {
+  function labelCheck(label, { video, rect }, badge) {
     const dialog = video.closest('[role="dialog"], dialog');
     const excluded = 'p, h1, h2, nav, aside, [role=textbox], [contenteditable=true], [data-testid*="caption" i], [data-testid*="comment" i]';
+    const owner = label.closest('article, [role=article]');
+    const item = label.closest('[role=listitem]');
+    if (label.closest('[role="dialog"], dialog') !== dialog) return "other dialog";
+    if ((owner && !owner.contains(video)) || (item && !item.contains(video) && item.querySelector("video"))) return "other Reel";
+    if (!label.checkVisibility(visible)) return "hidden";
+    if (label.closest("p, h1, h2")) return "paragraph or heading";
+    if (label.closest("nav, aside")) return "navigation or sidebar";
+    if (label.closest(excluded)) return "caption, comment or editor";
+    if (inlineProse(label)) return "adjacent text";
+    const accessible = adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title"));
+    if (!badge && !accessible && (label.childElementCount > 12 || !adText(label.textContent))) return "text changed";
+    const link = label.closest('a, [role=link]');
+    if (!badge && (label.closest('ul, [aria-hidden=true]') || (link && !link.matches('a[href*="/ads/"]')))) return "list or link";
+    if (badge && link?.matches('a[href="/ad/" i], a[href="/ad" i]')) return "profile link";
+    if (!accessible && label.childElementCount && (!adText(label.innerText) ||
+        label.querySelector(`${excluded}, a, [role=link]`))) return "nested text";
+    const box = label.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const margin = badge && owner ? 32 : 0;
+    if (!box.width || !box.height) return "empty box";
+    if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) return "offscreen";
+    if (x < rect.left - margin || x > rect.right + margin) return "outside video width";
+    if (y < rect.top - margin || y > rect.bottom + margin) return "outside video height";
+    if (!document.elementsFromPoint(x, y).includes(label) && getComputedStyle(label).pointerEvents !== "none") return "clipped";
+    return null;
+  }
+
+  function inspectLabels(reel) {
+    const reasons = new Set();
+    let accepted = false;
+    let matched = false;
+    let cached = 0;
     for (const label of labels) {
-      if (!label.isConnected || !label.checkVisibility(visible) || label.closest(excluded) || inlineProse(label)) continue;
-      const badge = directAd(label);
-      const accessible = adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title"));
-      if (!badge && !accessible && (label.childElementCount > 12 || !adText(label.textContent))) continue;
-      const link = label.closest('a, [role=link]');
-      if (!badge && (label.closest('ul, [aria-hidden=true]') || (link && !link.matches('a[href*="/ads/"]')))) continue;
-      if (badge && link?.matches('a[href="/ad/" i], a[href="/ad" i]')) continue;
-      if (!accessible && label.childElementCount && (!adText(label.innerText) ||
-          label.querySelector(`${excluded}, a, [role=link]`))) continue;
-      if (label.closest('[role="dialog"], dialog') !== dialog) continue;
-      const owner = label.closest('article, [role=article]');
-      if (owner && !owner.contains(video)) continue;
-      const item = label.closest('[role=listitem]');
-      if (item && !item.contains(video) && item.querySelector("video")) continue;
-      const box = label.getBoundingClientRect();
-      const x = box.left + box.width / 2;
-      const y = box.top + box.height / 2;
-      const margin = badge && owner ? 32 : 0;
-      if (!box.width || !box.height || x < Math.max(0, rect.left - margin) || x > Math.min(innerWidth, rect.right + margin) ||
-          y < Math.max(0, rect.top - margin) || y > Math.min(innerHeight, rect.bottom + margin)) continue;
-      if (document.elementsFromPoint(x, y).includes(label) || getComputedStyle(label).pointerEvents === "none") return true;
+      if (label.isConnected && directAd(label)) cached++;
     }
-    return false;
+    if (trace && (trace.cached !== cached || performance.now() - trace.checkedAt >= 1000)) {
+      let found = 0;
+      for (const span of document.querySelectorAll("span[dir=auto]")) {
+        if (!directAd(span)) continue;
+        found++;
+        if (!labels.has(span)) {
+          labels.add(span);
+          trace.repaired = true;
+        }
+      }
+      trace.lastCheck = `Exact Ad · direct ${found}, indexed ${cached}${trace.repaired ? " · cache repaired" : ""}`;
+      trace.cached = found;
+      trace.checkedAt = performance.now();
+    }
+    for (const label of labels) {
+      if (!label.isConnected) continue;
+      const badge = directAd(label);
+      const reason = reel ? labelCheck(label, reel, badge) : "no active video";
+      if (!reason) matched = true;
+      if (badge) {
+        if (!reason) accepted = true;
+        else reasons.add(reason);
+      }
+    }
+    const exact = accepted ? "accepted on active Reel" : reasons.size ? `rejected: ${[...reasons].join(", ")}` : "not found";
+    return { matched, detail: `Ad span: ${exact}${matched && !accepted ? " · other label accepted" : ""}` };
+  }
+
+  function renderTrace() {
+    const rows = [trace, ...recent].filter(Boolean).map((row, i) =>
+      `${i ? `Previous ${i}` : "Now"} · ${row.selection}\n${row.check ? row.check + "\n" : ""}${row.detail}\n${row.action}`);
+    player.diagnostics(rows.join("\n\n"));
+  }
+
+  function startTrace(reel) {
+    if (trace) {
+      if (move?.pending) trace.action += reel ? " → Reel changed" : " → lost focus";
+      recent.unshift(trace);
+      recent.length = Math.min(3, recent.length);
+    }
+    traceSource = reel?.video.currentSrc;
+    tracePath = location.pathname;
+    trace = {
+      selection: !reel ? "no eligible video" : reel.video.closest('[role="dialog"], dialog') ? "dialog video" : "feed video",
+      detail: "Auto off",
+      action: "No navigation attempted"
+    };
   }
 
   function nextControl({ video, rect }) {
@@ -180,9 +251,24 @@
 
   function advance(reel, reason) {
     const { video, rect } = reel;
-    if (player.dragging || (move && move.src === video.currentSrc &&
-        (move.path === location.pathname || video.ended))) return;
-    const attempt = { src: video.currentSrc, path: location.pathname };
+    if (player.dragging) {
+      trace.action = `${reason}: blocked by seek`;
+      return;
+    }
+    if (move && move.src === video.currentSrc && (move.path === location.pathname || video.ended)) {
+      if (reason === "Ad label" && move.reason !== reason) trace.action = "Ad blocked by prior navigation";
+      return;
+    }
+    const attempt = { src: video.currentSrc, path: location.pathname, reason, pending: true };
+    const actions = [];
+    const row = trace;
+    function note(message, done = false) {
+      actions.push(message);
+      row.action = `${reason}: ${actions.join(" → ")}`;
+      attempt.pending = !done;
+      player.status(`${reason}: ${message}`);
+      renderTrace();
+    }
     move = attempt;
     const control = nextControl(reel);
     const methods = [];
@@ -205,26 +291,33 @@
     function tryNext() {
       if (move !== attempt || !enabled || player.dragging) return;
       const current = focusedReel();
-      if (current?.video !== video || video.currentSrc !== attempt.src || location.pathname !== attempt.path ||
-          Math.abs(current.rect.top - rect.top) > 20) {
-        player.status(`${reason}: Reel changed`);
+      if (current?.video !== video || video.currentSrc !== attempt.src || location.pathname !== attempt.path) {
+        note(current ? "Reel changed" : "lost focus", true);
         return;
       }
-      if (reason === "Ad label" && !hasAdLabel(current)) {
+      if (reason !== "Ad label" && Math.abs(current.rect.top - rect.top) > 20) {
+        note("feed moved", true);
+        return;
+      }
+      if (reason === "Ad label" && !inspectLabels(current).matched) {
         move = null;
-        player.status("Ad label cleared");
+        note("label cleared", true);
         return;
       }
       const method = methods.shift();
       if (!method) {
-        player.status(`${reason}: no Reel change detected`);
+        note("no Reel change detected", true);
         if (reason === "Ad label") attempt.failedAd = true;
         return;
       }
       const [name, run] = method;
-      player.status(`${reason}: ${name}`);
-      if (run() === false) tryNext();
-      else setTimeout(tryNext, 1000);
+      if (run() === false) {
+        note(`${name} unavailable`);
+        tryNext();
+      } else {
+        note(name);
+        setTimeout(tryNext, 1000);
+      }
     }
     tryNext();
   }
@@ -278,6 +371,16 @@
   function sync() {
     const reel = focusedReel();
     watchLabels(enabled && onReels());
+    if (onReels() && (!trace || active !== (reel?.video ?? null) || traceSource !== reel?.video.currentSrc ||
+        tracePath !== location.pathname)) startTrace(reel);
+    const inspection = enabled && onReels() ? inspectLabels(reel) : null;
+    if (trace && inspection && (!trace.detected || inspection.matched)) {
+      trace.check = trace.lastCheck;
+      trace.detail = inspection.detail;
+      trace.detected = inspection.matched;
+      if (trace.cached && !inspection.matched) trace.rejection = trace.detail;
+      if (!trace.cached && !inspection.matched && trace.rejection) trace.detail += `\nLast ${trace.rejection}`;
+    }
     if (active && active !== reel?.video) release();
     if (!reel) {
       player.hide();
@@ -290,12 +393,13 @@
         disableLoop();
         playbackTimer = setInterval(samplePlayback, 100);
         loopObserver.observe(active, { attributes: true, attributeFilter: ["loop"] });
-        player.status("Watching playback · no ad label detected");
+        player.status("Watching playback");
       }
     }
     player.show(active, reel.rect, enabled);
     if (enabled && active.ended) advance(reel, "Video ended");
-    else if (enabled && hasAdLabel(reel)) advance(reel, "Ad label");
+    else if (inspection?.matched) advance(reel, "Ad label");
+    renderTrace();
   }
 
   function schedule() {
@@ -338,7 +442,10 @@
   document.addEventListener("loadedmetadata", schedule, true);
   document.addEventListener("ended", ended, true);
   document.addEventListener("pointerdown", event => {
-    if (event.isTrusted) resetPlayback();
+    if (event.isTrusted && !player.owns(event.target)) {
+      if (move?.pending) trace.action += " → user input";
+      resetPlayback();
+    }
   }, true);
   setInterval(sync, 400);
 })();

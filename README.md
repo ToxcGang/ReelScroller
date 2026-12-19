@@ -17,11 +17,11 @@ The content script loads on HTTPS Instagram pages so it can follow in-page navig
 
 To advance, Auto looks for a visible Reel navigation control, then tries the surrounding scroll container and finally an ArrowDown event on the video if the Reel hasn't changed. A standalone Reel without a next item cannot advance. Instagram and browser autoplay settings still control playback.
 
-**Troubleshooting:** refresh already-open tabs after updating. Confirm the Auto switch is on. If playback repeats, hover over **Auto** and check the second line of the tooltip. It reports the playback or navigation stage locally, without collecting URLs, account information or video data.
+**Troubleshooting:** refresh already-open tabs after updating. With Auto on, **right-click Auto** to open local diagnostics. Right-click it again to close. This doesn't toggle playback. You can open it during a problem or on the next Reel.
 
 Auto checks for English ad labels (`Ad`, `Sponsored`, `Advertisement`, `Paid promotion`, `About this ad`, `Ad choices`) as the active Reel and its overlays render. It recognizes Instagram's standalone `Ad` span even in a linked metadata row, without relying on generated CSS classes. It also reads nested text and accessible labels and retries the Next control once if the ad remains in place. It doesn't follow links, block network requests or treat shopping buttons as ads. Other languages, alternate layouts or captions styled like labels can lead to missed or incorrect skips.
 
-If an ad keeps playing, hover over **Auto** while the ad is visible. “No ad label detected” indicates a label mismatch; “Ad label: no Reel change detected” means navigation didn't move the feed. Report the tooltip and the exact ad badge wording, not the account name or Reel URL.
+If an ad keeps playing, report the **Now** or **Previous** entry for that ad. “Exact Ad” compares a direct lookup of standalone `span[dir=auto]` badges with the cached count, including hidden or neighboring badges. The next line explains which matched the active Reel or why they were rejected. The last line shows whether navigation was attempted and what happened. The panel keeps the current and three recent selections in memory until a page reload. It displays only counts and fixed status messages, never page text, URLs, account names or video data. Share only the panel, not a screenshot of the whole page.
 
 Only the Auto preference is stored, in local extension storage. There are no analytics, remote scripts, external requests or tabs permissions.
 
