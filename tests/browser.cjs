@@ -141,6 +141,44 @@ async function test() {
     assert.match(navigation, /Exact Ad · direct 1, indexed 1/);
     await driver.get(home);
     await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    await run(`
+      const badge = '<span dir="auto">Ad</span>';
+      for (const top of ["-120vh", "130vh"]) {
+        feed.insertAdjacentHTML("beforeend", '<div style="position:fixed;left:50%;top:' + top + '">' + badge + '</div>');
+      }
+      const row = videos[0].parentElement;
+      row.style.width = "90vw";
+      videos[0].style = "width:38vw;left:10vw";
+      row.insertAdjacentHTML("beforeend", '<div role="complementary" style="position:absolute;right:6%;top:40%">' + badge + '</div>');
+      feed.addEventListener("click", () => videos[0].play(), {once:true});
+    `);
+    await driver.actions().move({ x: 320, y: 240 }).click().perform();
+    await wait("videos[0].currentTime > 0.5");
+    assert.equal(await run("return feed.scrollTop"), 0);
+    await run(`
+      const rail = document.querySelector("[role=complementary]");
+      rail.removeAttribute("role");
+      rail.style.right = "14%";
+    `);
+    await driver.sleep(850);
+    const offset = await diagnostics();
+    console.log(offset);
+    assert.match(offset, /Exact Ad · direct 3, indexed 3/);
+    assert.match(offset, /Ad span: accepted on active Reel/);
+    assert.equal(await run("return !videos[1].loop && !videos[0].ended"), true);
+    await driver.get(home);
+    await wait(`${dock} && !videos[0].loop`);
+    await run(`
+      const overlay = document.createElement("div");
+      overlay.style = "position:fixed;top:62%;left:" + (videos[0].getBoundingClientRect().right + 95) + "px";
+      overlay.innerHTML = '<span dir="auto">Ad</span>';
+      document.body.append(overlay);
+      feed.addEventListener("scroll", () => overlay.remove(), {once:true});
+    `);
+    await wait("!videos[1].loop");
+    console.log("Passed: offset row, two offscreen labels, sidebar exclusion and adjacent overlay");
+    await driver.get(home);
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
     await run("videos[0].currentTime = 3");
     await driver.sleep(600);
     assert.equal(await run("return feed.scrollTop"), 0);

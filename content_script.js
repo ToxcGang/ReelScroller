@@ -104,7 +104,7 @@
       indexTree(root);
       adObserver.observe(root, {
         childList: true, subtree: true, characterData: true,
-        attributeFilter: ["aria-label", "title", "hidden", "aria-hidden", "dir"]
+        attributeFilter: ["aria-label", "title", "hidden", "aria-hidden", "dir", "role"]
       });
     }
   }
@@ -112,6 +112,21 @@
   function inlineProse(label) {
     return [label.previousSibling, label.nextSibling].some(node =>
       node?.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(node.textContent));
+  }
+
+  function besideActiveReel(label, video, rect, x) {
+    let overlay = false;
+    for (let node = label; node && !node.matches("main, [role=main], body"); node = node.parentElement) {
+      if (node.contains(video)) {
+        if (node.querySelectorAll("video").length === 1) return true;
+        break;
+      }
+      if (node.querySelector("video")) return false;
+      const position = getComputedStyle(node).position;
+      if (position === "fixed" || position === "absolute") overlay = true;
+    }
+    const gap = Math.max(rect.left - x, x - rect.right);
+    return overlay && gap <= rect.width;
   }
 
   function labelCheck(label, { video, rect }, badge) {
@@ -123,7 +138,7 @@
     if ((owner && !owner.contains(video)) || (item && !item.contains(video) && item.querySelector("video"))) return "other Reel";
     if (!label.checkVisibility(visible)) return "hidden";
     if (label.closest("p, h1, h2")) return "paragraph or heading";
-    if (label.closest("nav, aside")) return "navigation or sidebar";
+    if (label.closest('nav, aside, [role=navigation], [role=complementary], [data-testid*="sidebar" i]')) return "navigation or sidebar";
     if (label.closest(excluded)) return "caption, comment or editor";
     if (inlineProse(label)) return "adjacent text";
     const accessible = adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title"));
@@ -139,8 +154,10 @@
     const margin = badge && owner ? 32 : 0;
     if (!box.width || !box.height) return "empty box";
     if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) return "offscreen";
-    if (x < rect.left - margin || x > rect.right + margin) return "outside video width";
     if (y < rect.top - margin || y > rect.bottom + margin) return "outside video height";
+    if ((x < rect.left || x > rect.right) && !(badge && besideActiveReel(label, video, rect, x))) {
+      return "outside active Reel row";
+    }
     if (!document.elementsFromPoint(x, y).includes(label) && getComputedStyle(label).pointerEvents !== "none") return "clipped";
     return null;
   }
