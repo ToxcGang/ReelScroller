@@ -189,6 +189,70 @@ async function test() {
     await driver.sleep(1200);
     assert.equal(await run("return feed.dataset.moves"), "2");
     console.log("Passed: immediate ended reset and fallback after inert control");
+
+    await driver.get(`http://127.0.0.1:${server.address().port}/reels/ads/`);
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    await run(`
+      const neighbor = document.createElement("span");
+      neighbor.style = "position:fixed;top:40%;left:50%;z-index:2";
+      neighbor.textContent = "Sponsored";
+      videos[1].parentElement.append(neighbor);
+      document.querySelector("section").insertAdjacentHTML("beforeend",
+        '<div data-testid="caption"><span>Ad</span></div><div role="textbox">Sponsored</div>' +
+        '<div style="padding:6px"><span hidden>Ad</span></div>' +
+        '<div><a><span>Ad</span></a></div>');
+      const next = document.createElement("button");
+      next.setAttribute("aria-label", "Next Reel");
+      next.style = "position:fixed;right:10%;top:50%;width:44px;height:44px";
+      next.onclick = () => {
+        feed.dataset.time = videos[0].currentTime;
+        feed.dataset.delay = performance.now() - Number(feed.dataset.start);
+        feed.dataset.moves = Number(feed.dataset.moves || 0) + 1;
+        videos[0].pause();
+        videos[1].scrollIntoView({block:"center", behavior:"instant"});
+        neighbor.remove();
+        document.getElementById("ad-label")?.remove();
+      };
+      document.body.append(next);
+      feed.addEventListener("click", () => videos[0].play(), {once:true});
+    `);
+    await driver.actions().move({ x: 420, y: 240 }).click().perform();
+    await wait("videos[0].currentTime > 0.5");
+    assert.equal(await run("return feed.dataset.moves || 0"), 0);
+    const start = performance.now();
+    await run(`
+      const overlay = document.createElement("div");
+      overlay.id = "ad-label";
+      overlay.style = "position:fixed;top:72%;left:45%;pointer-events:none";
+      overlay.innerHTML = "<span>· Sp</span><b>ons</b>ored";
+      feed.dataset.start = performance.now();
+      document.body.append(overlay);
+    `);
+    await wait("feed.dataset.moves === '1' && !videos[1].loop");
+    const timing = await run("return [Number(feed.dataset.delay), Number(feed.dataset.time)]");
+    assert.ok(timing[0] < 1000 && timing[1] < 3, `Delayed overlay: ${timing}`);
+    console.log(`Passed: inactive neighbor, caption, delayed overlay and Reel change in ${Math.round(performance.now() - start)} ms`);
+
+    await run(`
+      const button = document.querySelector("button");
+      feed.replaceChildren(videos[1].parentElement);
+      button.onclick = () => {
+        feed.dataset.clicks = Number(feed.dataset.clicks || 0) + 1;
+        if (feed.dataset.clicks === "2") {
+          feed.dataset.atEnd = videos[1].ended;
+          videos[1].pause();
+          feed.replaceChildren(videos[3].parentElement);
+        }
+      };
+      videos[1].play();
+      videos[1].parentElement.querySelector("section").insertAdjacentHTML("beforeend",
+        '<div role="button" aria-label="Ad"><b>···</b></div>');
+    `);
+    await wait("feed.dataset.clicks === '2' && !videos[0].loop");
+    await driver.sleep(1100);
+    assert.equal(await run("return feed.dataset.clicks"), "2");
+    assert.equal(await run("return feed.dataset.atEnd"), "false");
+    console.log("Passed: nested accessible ad label, one bounded retry, no extra advance");
   } finally {
     await driver.quit();
   }

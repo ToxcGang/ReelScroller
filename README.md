@@ -19,7 +19,9 @@ To advance, Auto looks for a visible Reel navigation control, then tries the sur
 
 **Troubleshooting:** refresh already-open tabs after updating. Confirm the Auto switch is on. If playback repeats, hover over **Auto** and check the second line of the tooltip. It reports the playback or navigation stage locally, without collecting URLs, account information or video data.
 
-Ad detection looks for short visible English labels (`Ad`, `Sponsored`, `Advertisement`, `Paid promotion`) within the current video card. It doesn't follow links, block network requests or treat shopping buttons as ads. Other languages, alternate layouts or captions styled like labels can lead to missed or incorrect skips.
+Auto checks for English ad labels (`Ad`, `Sponsored`, `Advertisement`, `Paid promotion`, `About this ad`, `Ad choices`) as the active Reel and its overlays render. It recognizes nested text and accessible labels and retries the Next control once if the ad remains in place. It doesn't follow links, block network requests or treat shopping buttons as ads. Other languages, alternate layouts or captions styled like labels can lead to missed or incorrect skips.
+
+If an ad keeps playing, hover over **Auto** while the ad is visible. “No ad label detected” indicates a label mismatch; “Ad label: no Reel change detected” means navigation didn't move the feed. Report the tooltip and the exact ad badge wording, not the account name or Reel URL.
 
 Only the Auto preference is stored, in local extension storage. There are no analytics, remote scripts, external requests or tabs permissions.
 

@@ -3,6 +3,9 @@
   const player = createPlayer(toggle, resetPlayback);
   const visible = { opacityProperty: true, visibilityProperty: true };
   const loopObserver = new MutationObserver(disableLoop);
+  const adObserver = new MutationObserver(records => {
+    if (records.some(record => record.type !== "childList" || record.addedNodes.length)) schedule();
+  });
   let enabled = false;
   let active = null;
   let restoreLoop = false;
@@ -39,22 +42,33 @@
     return best;
   }
 
+  function adText(value) {
+    if (!value || value.length > 64) return false;
+    const text = value.replace(/[\s\u200b-\u200f\u2060\ufeff]/g, "");
+    return /^[·•|]*(ad|sponsored|advertisement|paidpromotion|aboutthisad|adchoices)[·•|]*$/i.test(text);
+  }
+
   function hasAdLabel({ video, rect }) {
-    let card = video;
-    while (card.parentElement && !card.matches('article, [role="article"]')) {
-      const parent = card.parentElement;
-      if (parent.matches("body, main, [role=main]") || parent.querySelectorAll("video").length !== 1) break;
-      card = parent;
-    }
-    for (const label of card.querySelectorAll("span, small, [aria-label]")) {
-      if (label.childElementCount || label.closest('a, p, h1, h2, ul, [role=link], [role=textbox], [aria-hidden=true], [contenteditable=true], [data-testid*="caption" i], [data-testid*="comment" i]')) continue;
-      const text = label.textContent.trim() || label.getAttribute("aria-label") || "";
-      if (!/^(ad|sponsored|advertisement|paid promotion)$/i.test(text) || !label.checkVisibility(visible)) continue;
+    const dialog = video.closest('[role="dialog"], dialog');
+    const excluded = 'p, h1, h2, ul, nav, aside, [role=textbox], [aria-hidden=true], [contenteditable=true], [data-testid*="caption" i], [data-testid*="comment" i]';
+    const labels = document.querySelectorAll("span, small, bdi, strong, div, [aria-label], [title]");
+    for (const label of labels) {
+      const accessible = adText(label.getAttribute("aria-label")) || adText(label.getAttribute("title"));
+      if (!accessible && (label.childElementCount > 12 || !adText(label.textContent))) continue;
+      if (!label.checkVisibility(visible) || label.closest(excluded)) continue;
+      const link = label.closest('a, [role=link]');
+      if (link && !link.matches('a[href*="/ads/"]')) continue;
+      if (!accessible && label.childElementCount && (!adText(label.innerText) ||
+          label.querySelector(`${excluded}, a, [role=link]`))) continue;
+      if (label.closest('[role="dialog"], dialog') !== dialog) continue;
+      const owner = label.closest('article, [role=article], [role=listitem]');
+      if (owner && !owner.contains(video)) continue;
       const box = label.getBoundingClientRect();
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
-      if (box.width && box.height && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom &&
-          document.elementsFromPoint(x, y).includes(label)) return true;
+      if (!box.width || !box.height || x < Math.max(0, rect.left) || x > Math.min(innerWidth, rect.right) ||
+          y < Math.max(0, rect.top) || y > Math.min(innerHeight, rect.bottom)) continue;
+      if (document.elementsFromPoint(x, y).includes(label) || getComputedStyle(label).pointerEvents === "none") return true;
     }
     return false;
   }
@@ -123,6 +137,13 @@
         key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true
       }));
     }]);
+    if (reason === "Ad label") {
+      methods.push(["retry Next control", () => {
+        const next = nextControl(reel);
+        if (!next) return false;
+        next.click();
+      }]);
+    }
     function tryNext() {
       if (move !== attempt || !enabled || player.dragging) return;
       const current = focusedReel();
@@ -131,9 +152,15 @@
         player.status(`${reason}: Reel changed`);
         return;
       }
+      if (reason === "Ad label" && !hasAdLabel(current)) {
+        move = null;
+        player.status("Ad label cleared");
+        return;
+      }
       const method = methods.shift();
       if (!method) {
         player.status(`${reason}: no Reel change detected`);
+        if (reason === "Ad label") attempt.failedAd = true;
         return;
       }
       const [name, run] = method;
@@ -168,6 +195,7 @@
 
   function ended(event) {
     if (!enabled || active !== event.target || !event.isTrusted) return;
+    if (move?.failedAd) move = null;
     const reel = focusedReel();
     if (reel?.video === active) advance(reel, "Video ended");
   }
@@ -183,6 +211,7 @@
     clearInterval(playbackTimer);
     resetPlayback();
     loopObserver.disconnect();
+    adObserver.disconnect();
     if (restoreLoop) active.loop = true;
     restoreLoop = false;
     active?.removeEventListener("timeupdate", player.update);
@@ -203,6 +232,11 @@
         disableLoop();
         playbackTimer = setInterval(samplePlayback, 100);
         loopObserver.observe(active, { attributes: true, attributeFilter: ["loop"] });
+        adObserver.observe(document.body, {
+          childList: true, subtree: true, characterData: true,
+          attributeFilter: ["aria-label", "title", "hidden", "aria-hidden"]
+        });
+        player.status("Watching playback · no ad label detected");
       }
     }
     player.show(active, reel.rect, enabled);
