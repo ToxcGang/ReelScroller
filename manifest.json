@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Reel Scroller (Instagram Auto-Scroll)",
-  "version": "1.0.0",
-  "description": "Advance when a Reel ends, skip labeled ads and scrub through Instagram Reels with an on-screen player.",
+  "version": "1.0.1",
+  "description": "Seek Instagram videos and start them unmuted where allowed. Automatically advance Reels and skip labeled Reel ads.",
   "permissions": ["storage"],
   "background": {
     "scripts": ["background.js"],

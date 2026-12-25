@@ -5,6 +5,7 @@
     sync();
   });
   const visible = { opacityProperty: true, visibilityProperty: true };
+  const started = new WeakMap();
   const loopObserver = new MutationObserver(disableLoop);
   const adObserver = new MutationObserver(updateLabels);
   const labelSelector = "span, small, bdi, strong, div, [aria-label], [title]";
@@ -26,30 +27,61 @@
     return !document.hidden && /^\/reels?(?:\/|$)/.test(location.pathname);
   }
 
-  function focusedReel() {
-    if (!onReels()) return null;
-    for (const dialog of document.querySelectorAll('[role="dialog"], dialog[open]')) {
-      const reel = bestVideo(dialog);
-      if (reel) return reel;
+  function focusedVideo() {
+    if (document.hidden) return null;
+    for (const dialog of [...document.querySelectorAll('[role="dialog"], dialog[open]')].reverse()) {
+      if (!dialog.checkVisibility(visible) || dialog.closest('[aria-hidden="true"]')) continue;
+      const rect = dialog.getBoundingClientRect();
+      if (rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight &&
+          rect.width && rect.height) return bestVideo(dialog);
     }
-    return bestVideo(document.querySelector("main, [role=main]") ?? document);
+    return bestVideo(onReels() ? document.querySelector("main, [role=main]") ?? document : document);
+  }
+
+  function focusedReel() {
+    const selected = onReels() && focusedVideo();
+    return selected?.reel ? selected : null;
+  }
+
+  function visibleRect(video, { left, top, right, bottom }) {
+    left = Math.max(0, left);
+    top = Math.max(0, top);
+    right = Math.min(innerWidth, right);
+    bottom = Math.min(innerHeight, bottom);
+    for (let node = video.parentElement; node && right > left && bottom > top; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = node.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        left = Math.max(left, box.left);
+        right = Math.min(right, box.right);
+      }
+      if (style.overflowY !== "visible") {
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+    }
+    return new DOMRect(left, top, right - left, bottom - top);
   }
 
   function bestVideo(root) {
     let best = null;
-    let score = 0;
+    const reels = onReels();
     for (const video of root.querySelectorAll("video")) {
-      const rect = video.getBoundingClientRect();
-      const width = Math.min(innerWidth, rect.right) - Math.max(0, rect.left);
-      const height = Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top);
-      if (width < Math.min(innerWidth * 0.8, 210) || height < innerHeight * 0.32 ||
-          height < Math.min(innerHeight, rect.height) * 0.55 ||
+      const box = video.getBoundingClientRect();
+      if (box.bottom <= 0 || box.top >= innerHeight || box.right <= 0 || box.left >= innerWidth ||
           !video.checkVisibility(visible) || video.closest('[aria-hidden="true"]')) continue;
+      const rect = visibleRect(video, box);
+      const { width, height } = rect;
+      if (width < 100 || height < 54 || width < Math.min(innerWidth, box.width) * 0.5 ||
+          height < Math.min(innerHeight, box.height) * 0.55) continue;
+      const reel = reels && width >= Math.min(innerWidth * 0.8, 210) && height >= innerHeight * 0.32;
+      const playing = !video.paused && !video.ended && video.readyState >= 2;
       const distance = Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
       const weight = width * height / (1 + distance / innerHeight);
-      if (weight > score) {
-        best = { video, rect };
-        score = weight;
+      const priority = reel ? 2 : playing ? 1 : 0;
+      if (!best || priority > best.priority || (priority === best.priority && weight > best.weight)) {
+        best = { video, rect: reel ? box : rect, reel, playing, priority, weight };
       }
     }
     return best;
@@ -381,12 +413,12 @@
     loopObserver.disconnect();
     if (restoreLoop) active.loop = true;
     restoreLoop = false;
-    active?.removeEventListener("timeupdate", player.update);
     active = null;
   }
 
   function sync() {
-    const reel = focusedReel();
+    const selected = focusedVideo();
+    const reel = selected?.reel ? selected : null;
     watchLabels(enabled && onReels());
     if (onReels() && (!trace || active !== (reel?.video ?? null) || traceSource !== reel?.video.currentSrc ||
         tracePath !== location.pathname)) startTrace(reel);
@@ -399,13 +431,21 @@
       if (!trace.cached && !inspection.matched && trace.rejection) trace.detail += `\nLast ${trace.rejection}`;
     }
     if (active && active !== reel?.video) release();
-    if (!reel) {
+    if (!selected) {
       player.hide();
       return;
     }
+    const { video, playing } = selected;
+    if (playing && started.get(video) !== video.currentSrc) {
+      started.set(video, video.currentSrc);
+      if (video.muted && (!navigator.getAutoplayPolicy || navigator.getAutoplayPolicy(video) === "allowed")) {
+        video.muted = false;
+      }
+    }
+    player.show(video, selected.rect, reel ? enabled : null);
+    if (!reel) return;
     if (!active) {
       active = reel.video;
-      active.addEventListener("timeupdate", player.update);
       if (enabled) {
         disableLoop();
         playbackTimer = setInterval(samplePlayback, 100);
@@ -413,14 +453,13 @@
         player.status("Watching playback");
       }
     }
-    player.show(active, reel.rect, enabled);
     if (enabled && active.ended) advance(reel, "Video ended");
     else if (inspection?.matched) advance(reel, "Ad label");
     renderTrace();
   }
 
   function schedule() {
-    if (!onReels() || pendingFrame) return;
+    if (document.hidden || pendingFrame) return;
     pendingFrame = requestAnimationFrame(() => {
       pendingFrame = 0;
       sync();
@@ -457,6 +496,8 @@
   window.addEventListener("popstate", sync);
   document.addEventListener("visibilitychange", sync);
   document.addEventListener("loadedmetadata", schedule, true);
+  document.addEventListener("playing", schedule, true);
+  document.addEventListener("emptied", event => started.delete(event.target), true);
   document.addEventListener("ended", ended, true);
   document.addEventListener("pointerdown", event => {
     if (event.isTrusted && !player.owns(event.target)) {

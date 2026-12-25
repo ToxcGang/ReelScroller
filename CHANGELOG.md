@@ -2,6 +2,12 @@
 
 All notable changes to Reel Scroller are documented here.
 
+## 1.0.1
+
+- Extended the seek bar to Instagram feed videos, posts, carousels, Stories and dialogs.
+- Start the active video unmuted where allowed, respecting subsequent manual muting.
+- Both features work with Auto off. Auto-advance and ad skipping remain Reels-only.
+
 ## 1.0.0
 
 - Rebuilt playback around the active Reel's native end event, including looping videos.

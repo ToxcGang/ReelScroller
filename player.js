@@ -16,6 +16,8 @@ function createPlayer(toggle, onSeek, inspect) {
       transition: opacity .15s;
     }
     .dock:hover, .dock:focus-within { opacity: 1 }
+    .seek { padding: 0 10px }
+    button[hidden], .compact span { display: none }
     button {
       display: flex; align-items: center; gap: 6px; height: 30px;
       padding: 0 10px; color: inherit; font: inherit; cursor: pointer;
@@ -74,11 +76,11 @@ function createPlayer(toggle, onSeek, inspect) {
   const range = document.createElement("input");
   range.type = "range";
   range.step = "0.1";
-  range.setAttribute("aria-label", "Seek Reel");
+  range.setAttribute("aria-label", "Seek video");
   const clock = document.createElement("span");
   dock.append(button, range, clock);
   root.append(style, dock, report);
-  for (const type of ["pointerdown", "click", "dblclick", "keydown", "keyup"]) {
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "keydown", "keyup"]) {
     dock.addEventListener(type, event => event.stopPropagation());
   }
 
@@ -120,21 +122,31 @@ function createPlayer(toggle, onSeek, inspect) {
     },
     get dragging() { return dragging; },
     show(target, rect, enabled) {
-      if (target !== video) dragging = false;
+      if (target !== video) {
+        video?.removeEventListener("timeupdate", update);
+        target.addEventListener("timeupdate", update);
+        dragging = false;
+      }
       video = target;
+      button.hidden = enabled === null;
+      dock.classList.toggle("seek", button.hidden);
+      if (button.hidden) report.hidden = true;
       button.setAttribute("aria-checked", String(enabled));
       const left = Math.max(0, rect.left);
       const right = Math.min(innerWidth, rect.right);
-      const width = Math.min(370, right - left - 24);
+      const width = Math.min(370, button.hidden ? (right - left) * 0.7 : right - left - 24);
+      dock.classList.toggle("compact", width < 240);
       const bottom = Math.min(innerHeight, rect.bottom);
       host.style.setProperty("width", `${width}px`, "important");
       host.style.setProperty("left", `${(left + right - width) / 2}px`, "important");
-      host.style.setProperty("top", `${bottom - 50}px`, "important");
-      if (!host.isConnected) document.body.append(host);
+      const inset = button.hidden && location.pathname.startsWith("/stories/") ? 100 : 50;
+      host.style.setProperty("top", `${Math.max(rect.top, bottom - inset)}px`, "important");
+      const parent = video.closest("dialog[open]") ?? document.body;
+      if (host.parentNode !== parent) parent.append(host);
       update();
     },
-    update,
     hide() {
+      video?.removeEventListener("timeupdate", update);
       host.remove();
       video = null;
       dragging = false;

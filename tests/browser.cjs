@@ -31,7 +31,7 @@ const fixture = `<!doctype html><style>
   </section></article>`).join("")}</main><input>`;
 
 const server = http.createServer((req, res) => {
-  if (req.url !== "/clip.webm") {
+  if (req.url.split("?")[0] !== "/clip.webm") {
     res.setHeader("Content-Type", "text/html");
     return res.end(fixture);
   }
@@ -221,7 +221,9 @@ async function test() {
     await keys();
     await wait("!videos[3].loop");
     await run("history.pushState(null, '', '/explore/')");
-    await wait(`!${dock} && videos[3].loop`);
+    await wait(`${dock} && videos[3].loop`);
+    const controls = await (await driver.findElement(By.id("reel-scroller-player"))).getShadowRoot();
+    assert.equal(await (await controls.findElement(By.css("button"))).isDisplayed(), false);
     await run("history.pushState(null, '', '/reel/test/')");
     await wait(`${dock} && !videos[3].loop`);
     console.log("Passed: typing, shortcut, seek while off, switch, loop/end, ad isolation, SPA");
@@ -399,6 +401,72 @@ async function test() {
     console.log(summary);
     assert.match(summary, /Ad span: accepted on active Reel/);
     if (process.env.SCREENSHOT) fs.writeFileSync(`${process.env.SCREENSHOT}.trace.png`, await driver.takeScreenshot(), "base64");
+
+    await driver.get(home);
+    await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    const policy = await run("return navigator.getAutoplayPolicy?.(videos[0])");
+    console.log("Pre-interaction autoplay policy:", policy);
+    assert.ok(await run("return videos[0].paused && videos[0].muted"));
+    if (policy === "allowed-muted") {
+      await run("videos[0].play()");
+      await wait("videos[0].currentTime > 0.6");
+      assert.ok(await run("return videos[0].muted"));
+      await driver.get(home);
+      await wait(`${dock} && !videos[0].loop && videos[0].readyState >= 2`);
+    }
+    await keys();
+    await wait("videos[0].loop");
+    await run("videos[0].play()");
+    await wait("!videos[0].muted && !videos[0].paused");
+    await run(`videos[0].muted = true; videos[0].pause(); history.pushState(null, "", "/");`);
+    await driver.sleep(550);
+    await run("videos[0].play()");
+    await driver.sleep(600);
+    assert.ok(await run("return videos[0].muted && !videos[0].paused && videos[1].muted && videos[1].paused"));
+    await run(`
+      videos[0].src = "/clip.webm?new";
+      videos[0].play();
+    `);
+    await wait("!videos[0].muted && !videos[0].paused");
+    await run(`
+      videos[0].pause();
+      history.pushState(null, "", "/p/carousel/");
+      const row = videos[0].parentElement;
+      row.style = "height:180px;width:240px;margin:200px auto";
+      row.append(videos[1]);
+      videos[1].style.left = "100%";
+      videos[1].play();
+    `);
+    await driver.sleep(650);
+    assert.ok(await run(`return !videos[1].paused && videos[1].muted && ${dock}.offsetWidth < 200`));
+    await run(`
+      videos[0].style.left = "-100%";
+      videos[1].style.left = "0";
+      document.addEventListener("click", () => feed.dataset.clicked = "yes");
+    `);
+    await wait("!videos[1].muted");
+    await run("videos[1].pause(); videos[1].currentTime = 0");
+    await click(120);
+    await wait("videos[1].currentTime > 4");
+    assert.ok(await run("return !feed.dataset.clicked && videos[1].paused"));
+    await run(`
+      history.pushState(null, "", "/stories/test/1/");
+      const dialog = document.createElement("dialog");
+      dialog.style = "width:320px;height:480px";
+      dialog.append(videos[3]);
+      document.body.append(dialog);
+      dialog.showModal();
+      videos[3].play();
+    `);
+    await wait(`!videos[3].muted && document.querySelector('dialog').contains(${dock})`);
+    await run("videos[3].pause(); videos[3].currentTime = 0");
+    const storyControls = await (await driver.findElement(By.id("reel-scroller-player"))).getShadowRoot();
+    const slider = await storyControls.findElement(By.css("input"));
+    await driver.actions().move({ origin: slider, x: 24 }).click().perform();
+    await wait("videos[3].currentTime > 4");
+    await run("document.querySelector('dialog').close()");
+    await wait(`${dock}?.parentNode === document.body`);
+    console.log("Passed: Auto-off sound, manual mute, source reuse, clipped carousel, Story dialog and seeking");
   } finally {
     await driver.quit();
   }
