@@ -1,10 +1,11 @@
-# Reel Scroller 1.0.0
+# Reel Scroller 1.0.1
 
-Firefox and LibreWolf extension for Instagram Reels. Open [Reels](https://www.instagram.com/reels/) and look for the small player at the bottom of the video.
+Firefox and LibreWolf extension for Instagram videos. Look for the timeline near the bottom of the active video in your feed, posts, carousels, Stories, dialogs and [Reels](https://www.instagram.com/reels/).
 
-- **Auto** advances after the active video ends and skips visibly labeled ads. It starts on. Switch it off to keep Instagram's normal looping behavior.
+- **Seek** by clicking or dragging the timeline, or focus it and use the arrow keys. The video needs a finite duration and must support seeking.
+- **Sound** starts on when the active video plays, where browser policy allows. Reel Scroller uses Instagram's own unmute button when it can identify it safely. Otherwise it unmutes the video directly, so Instagram's icon may still show muted on unfamiliar layouts or in other languages. Mute it normally to keep it muted during pauses, seeks and replays. The extension doesn't start playback, change volume levels or grant autoplay permission.
+- **Auto** advances after the active Reel ends and skips visibly labeled Reel ads. It starts on. Switch it off to keep Instagram's normal looping behavior. Seeking and sound work independently of Auto.
 - **Ctrl+Shift+8** (top row) toggles Auto while viewing a Reel. The shortcut ignores repeats, extra modifiers, composition and typing in text fields or editable areas. OS shortcuts can take precedence.
-- **Seek** by clicking or dragging the timeline, or focus it and use the arrow keys. Seeking works with Auto off. The timeline needs a finite video duration.
 - The **toolbar button** controls the same setting across tabs. The extension keeps the existing Firefox ID and local `reelScrollerEnabled` preference from 0.2.x.
 
 ## Try an unsigned build
@@ -13,7 +14,7 @@ Use Firefox 140+ or a LibreWolf build based on Firefox 140+. In `about:debugging
 
 ## Scope and limitations
 
-The content script loads on HTTPS Instagram pages so it can follow in-page navigation. The player and automatic actions run only on visible `/reels/` and `/reel/` routes. Auto temporarily disables native looping on the active video and also detects Instagram replaying the last moments from the start. Moving the seek bar resets this check.
+The content script follows in-page navigation on HTTPS Instagram pages. One timeline follows the visible video, prioritizing dialogs and playing videos. If autoplay is restricted, interact with Instagram to play or unmute the video. Only visible `/reels/` and `/reel/` routes get Auto. Auto temporarily disables native looping on the active Reel and detects Instagram replaying the last moments from the start. Moving the seek bar resets this check.
 
 To advance, Auto looks for a visible Reel navigation control, then tries the surrounding scroll container and finally an ArrowDown event on the video if the Reel hasn't changed. A standalone Reel without a next item cannot advance. Instagram and browser autoplay settings still control playback.
 
@@ -35,4 +36,4 @@ npm install --no-save --package-lock=false selenium-webdriver
 node tests/browser.cjs
 ```
 
-The browser test uses Node 22+, FFmpeg with libvpx, GeckoDriver and a disposable headless profile. Set `BROWSER_BINARY` to the Firefox or LibreWolf executable, `GECKODRIVER` and `FFMPEG` to tool paths if needed, and optionally `PACKAGE_PATH` for a temporary install check or `SCREENSHOT` for a PNG. It changes only the test copy's match pattern to serve synthetic Reels on loopback. Check real Instagram separately before publishing, especially ad markup, feed navigation, captions and comments.
+The browser test uses Node 22+, FFmpeg with libvpx, GeckoDriver and a disposable headless profile. Set `BROWSER_BINARY` to the Firefox or LibreWolf executable, `GECKODRIVER` and `FFMPEG` to tool paths if needed, and optionally `PACKAGE_PATH` for a temporary install check or `SCREENSHOT` for a PNG. It changes only the test copy's match pattern to serve synthetic Instagram layouts on loopback. Check real Instagram separately before publishing, especially autoplay, ad markup, navigation, captions and comments.
