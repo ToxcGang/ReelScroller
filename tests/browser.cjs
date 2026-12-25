@@ -416,14 +416,51 @@ async function test() {
     }
     await keys();
     await wait("videos[0].loop");
-    await run("videos[0].play()");
-    await wait("!videos[0].muted && !videos[0].paused");
-    await run(`videos[0].muted = true; videos[0].pause(); history.pushState(null, "", "/");`);
+    await run(`
+      for (const video of [videos[0], videos[1]]) {
+        const button = document.createElement("div");
+        button.setAttribute("role", "button");
+        button.style = "position:absolute;top:30px;right:30px;width:44px;height:44px;z-index:3";
+        button.innerHTML = '<svg aria-label="Audio is muted"></svg>';
+        button.dataset.clicks = "0";
+        let muted = true;
+        button.onclick = () => {
+          button.dataset.clicks++;
+          muted = !muted;
+          button.firstChild.setAttribute("aria-label", muted ? "Audio is muted" : "Audio is playing");
+          setTimeout(() => video.muted = muted, 60);
+        };
+        video.parentElement.append(button);
+      }
+      const other = document.createElement("button");
+      other.setAttribute("aria-label", "Unmute");
+      other.style = "position:fixed;top:120px;left:50%;z-index:4";
+      other.onclick = () => feed.dataset.wrong = "yes";
+      videos[1].parentElement.append(other);
+      videos[0].play();
+    `);
+    const sound = `document.querySelectorAll('[data-clicks]')`;
+    await wait(`!videos[0].muted && ${sound}[0].firstChild.getAttribute("aria-label") === "Audio is playing"`);
+    assert.ok(await run(`return ${sound}[0].dataset.clicks === '1' && ${sound}[1].dataset.clicks === '0' && !feed.dataset.wrong`));
+    await driver.findElement(By.css("[data-clicks]")).click();
+    await wait(`videos[0].muted && ${sound}[0].firstChild.getAttribute("aria-label") === "Audio is muted"`);
+    await run(`videos[0].pause(); history.pushState(null, "", "/");`);
     await driver.sleep(550);
     await run("videos[0].play()");
     await driver.sleep(600);
     assert.ok(await run("return videos[0].muted && !videos[0].paused && videos[1].muted && videos[1].paused"));
+    await run(`videos[0].pause(); document.querySelector('[aria-label="Unmute"]').remove();
+      videos[1].scrollIntoView({block:'center'}); videos[1].play()`);
+    await wait(`!videos[1].muted && ${sound}[1].firstChild.getAttribute("aria-label") === "Audio is playing"`);
+    assert.ok(await run(`return ${sound}[0].dataset.clicks === '2' && ${sound}[1].dataset.clicks === '1' && !feed.dataset.wrong`));
+    console.log("Passed: native audio state, first-click mute, next video and neighboring control isolation");
+    await driver.get(home);
+    await wait(`${dock} && videos[0].loop && videos[0].readyState >= 2`);
+    await driver.actions().move({ x: 320, y: 240 }).click().perform();
+    await run(`history.pushState(null, "", "/"); videos[0].play()`);
+    await wait("!videos[0].muted && !videos[0].paused");
     await run(`
+      videos[0].muted = true;
       videos[0].src = "/clip.webm?new";
       videos[0].play();
     `);

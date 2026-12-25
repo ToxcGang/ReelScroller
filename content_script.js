@@ -87,6 +87,50 @@
     return best;
   }
 
+  function unmuteControl(video, rect) {
+    const owner = 'article, [role=article], [role=listitem], [role=dialog], dialog';
+    const item = video.closest(owner);
+    let match = null;
+    for (const button of (item ?? document).querySelectorAll('button, [role=button]')) {
+      const label = button.getAttribute("aria-label") || button.querySelector("svg[aria-label]")?.getAttribute("aria-label") ||
+        button.querySelector("svg title")?.textContent || button.title;
+      if (!/^(?:unmute(?: (?:video|audio))?|(?:audio|video) (?:is )?muted|sound (?:is )?off|turn (?:sound|audio) on|tap to unmute)$/i.test(label?.trim())) continue;
+      if (!(button instanceof HTMLElement) || button.closest(owner) !== item ||
+          button.closest('a, form, nav, aside, [role=menu], [disabled], [aria-disabled=true], [aria-hidden=true]') ||
+          !button.checkVisibility(visible)) continue;
+      const box = button.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      if (!box.width || !box.height || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom ||
+          !button.contains(document.elementFromPoint(x, y))) continue;
+      let group = button.parentElement;
+      while (group && !group.contains(video)) {
+        if (group.querySelector("video")) break;
+        group = group.parentElement;
+      }
+      if (!group?.contains(video) || group.matches("body, html") || group.querySelectorAll("video").length !== 1) continue;
+      if (match) return null;
+      match = button;
+    }
+    return match;
+  }
+
+  function startSound({ video, rect, playing }) {
+    if (!playing) return;
+    const previous = started.get(video);
+    const src = video.currentSrc;
+    if (previous?.src === src && previous.done) return;
+    const allowed = !navigator.getAutoplayPolicy || navigator.getAutoplayPolicy(video) === "allowed";
+    const button = video.muted && allowed && unmuteControl(video, rect);
+    if (video.muted && allowed && !button && previous?.src !== src) {
+      started.set(video, { src, done: false });
+      return;
+    }
+    started.set(video, { src, done: true });
+    if (button) button.click();
+    else if (video.muted && allowed) video.muted = false;
+  }
+
   function adText(value) {
     if (!value || value.length > 64) return false;
     const text = value.replace(/[\s\u200b-\u200f\u2060\ufeff]/g, "");
@@ -435,13 +479,8 @@
       player.hide();
       return;
     }
-    const { video, playing } = selected;
-    if (playing && started.get(video) !== video.currentSrc) {
-      started.set(video, video.currentSrc);
-      if (video.muted && (!navigator.getAutoplayPolicy || navigator.getAutoplayPolicy(video) === "allowed")) {
-        video.muted = false;
-      }
-    }
+    const { video } = selected;
+    startSound(selected);
     player.show(video, selected.rect, reel ? enabled : null);
     if (!reel) return;
     if (!active) {

@@ -3,7 +3,7 @@
 Firefox and LibreWolf extension for Instagram videos. Look for the timeline near the bottom of the active video in your feed, posts, carousels, Stories, dialogs and [Reels](https://www.instagram.com/reels/).
 
 - **Seek** by clicking or dragging the timeline, or focus it and use the arrow keys. The video needs a finite duration and must support seeking.
-- **Sound** starts on when the active video plays, where browser policy allows. Mute it normally to keep it muted during pauses, seeks and replays. The extension doesn't start playback, change volume levels or grant autoplay permission.
+- **Sound** starts on when the active video plays, where browser policy allows. Reel Scroller uses Instagram's own unmute button when it can identify it safely. Otherwise it unmutes the video directly, so Instagram's icon may still show muted on unfamiliar layouts or in other languages. Mute it normally to keep it muted during pauses, seeks and replays. The extension doesn't start playback, change volume levels or grant autoplay permission.
 - **Auto** advances after the active Reel ends and skips visibly labeled Reel ads. It starts on. Switch it off to keep Instagram's normal looping behavior. Seeking and sound work independently of Auto.
 - **Ctrl+Shift+8** (top row) toggles Auto while viewing a Reel. The shortcut ignores repeats, extra modifiers, composition and typing in text fields or editable areas. OS shortcuts can take precedence.
 - The **toolbar button** controls the same setting across tabs. The extension keeps the existing Firefox ID and local `reelScrollerEnabled` preference from 0.2.x.
